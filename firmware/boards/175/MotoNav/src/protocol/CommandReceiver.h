@@ -66,12 +66,21 @@ void handleText(const String &m) {
     return;
   }
   if (m.startsWith("#TPMS,LIM,")) {
-    int lo = 0, hi = 0;
-    if (sscanf(m.c_str(), "#TPMS,LIM,%d,%d", &lo, &hi) == 2 && lo >= 50 && lo < hi && hi <= 600) {
+    int lo = 0, hi = 0, ht = 0;
+    const int parsed = sscanf(m.c_str(), "#TPMS,LIM,%d,%d,%d", &lo, &hi, &ht);
+    if (parsed >= 2 && lo >= 50 && lo < hi && hi <= 600) {
       tpms.lowBar = lo / 100.0f; tpms.highBar = hi / 100.0f;
+      if (parsed == 3 && ht >= 40 && ht <= 110) tpms.highTempC = ht;
       tpmsSaveConfig();
       if (onWaitScreen && !sliding && page == 0 && !inNav) drawWaiting(waitSt);
     }
+    return;
+  }
+  if (m.startsWith("#TPMS,UNIT,")) {
+    int u = atoi(m.c_str() + 11);
+    tpms.usePsi = (u == 1);
+    tpmsSaveConfig();
+    if (onWaitScreen && !sliding && page == 0 && !inNav) drawWaiting(waitSt);
     return;
   }
   if (m.startsWith("#TPMS,SIM,")) {
@@ -304,7 +313,7 @@ void handleText(const String &m) {
       if (t != themeIdx && m.indexOf(',',3)>=0) {
         rasterValid=false; rasterBackValid=false; mapValid=false;
         for(int kind : {1,3}) {
-          Bulk &b=bulks[kind];b.id=-1;b.total=0;b.got=0;b.done=false;
+          Bulk &b=bulks[kind];b.id=-1;b.total=0;b.got=0;b.done=false;activeBulkMask&=(uint8_t)~(1U<<kind);
           memset(b.mask,0,sizeof(b.mask));
         }
       }

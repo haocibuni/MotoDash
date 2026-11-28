@@ -26,12 +26,15 @@ public:
   };
 
   static constexpr uint32_t FRESH_WINDOW_MS = 300000UL; // 5 minutes
+  static constexpr uint32_t BULK_YIELD_COOLDOWN_MS = 2000UL; // yield BLE scan after bulk activity
   static constexpr int MAX_DISCOVERED = 6;
 
   char frontMac[18]{};
   char rearMac[18]{};
   float lowBar = 1.80f;
   float highBar = 3.20f;
+  int highTempC = 65;        // tire overheat alert threshold (Celsius)
+  bool usePsi = false;       // optional PSI display unit
   Reading front{};
   Reading rear{};
   Discovered discovered[MAX_DISCOVERED]{};
@@ -81,7 +84,22 @@ public:
 
   bool isAlert(const Reading &r, uint32_t now) const {
     if (!isFresh(r, now)) return false;
-    return r.sensorAlarm || r.bar < lowBar || r.bar > highBar;
+    return r.sensorAlarm || r.bar < lowBar || r.bar > highBar || r.tempC >= highTempC;
+  }
+
+  static float barToPsi(float bar) {
+    return bar * 14.50377f;
+  }
+
+  // Yield passive BLE scanning while map/bitmap bulk transfers are in flight or cooling down,
+  // unless the user explicitly initiated a short discovery scan.
+  static bool shouldYieldScan(bool discoverActive, bool bulkInFlight,
+                              uint32_t lastBulkActivityMs, uint32_t now,
+                              uint32_t cooldownMs = BULK_YIELD_COOLDOWN_MS) {
+    if (discoverActive) return false;
+    if (bulkInFlight) return true;
+    if (lastBulkActivityMs != 0 && (uint32_t)(now - lastBulkActivityMs) < cooldownMs) return true;
+    return false;
   }
 
   // Decode standard Chinese aftermarket BLE TPMS manufacturer data (0xFF AD field):

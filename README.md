@@ -47,7 +47,7 @@ MotoDash/
 
 ### 1. 直接使用最新产物
 - **iOS 安装**：使用自签工具（AltStore / SideStore / Sideloadly / 巨魔等）安装 `releases/ios/MotoNav-0.16.2-build28-layout16-unsigned.ipa`。
-- **固件烧录**：使用 `releases/firmware/` 下的 `full_0x0.bin`（全量烧录至 `0x0`）或 `app_0x10000.bin`（应用区更新至 `0x10000`），也可在 macOS 下参考 `scripts/一键烧录固件.command` 或 `firmware/flash_macos.py`。
+- **固件烧录**：使用 `releases/firmware/` 下的 `full_0x0.bin`（全量烧录至 `0x0`）或 `app_0x10000.bin`（应用区更新至 `0x10000`），也可直接通过浏览器打开 [ESP Web Tools 在线烧录页](docs/flasher/index.html)（开启 GitHub Pages 后支持 Chrome/Edge 一键烧录），或在 macOS 下参考 `scripts/一键烧录固件.command` / `firmware/flash_macos.py`。
 
 ### 2. 本地源码构建
 - **iOS**：首次拉取后在 `ios/` 目录执行 `pod install`，然后打开 `ios/MotoNav.xcworkspace` 或运行 `scripts/build-ios.sh`。

@@ -102,6 +102,7 @@ struct {
 namespace AppleMediaData { double duration(const char* value){return std::atof(value);} }
 bool hidMediaReady(){return false;}
 struct {bool enqueue(int){return true;}} hidPulses;
+uint32_t lastBulkActivityMs=0;
 #include "../boards/175/MotoNav/src/protocol/TextBitmapReceiver.h"
 #include "../boards/175/MotoNav/src/pages/HomePage.h"
 void drawGaugePage(){onWaitScreen = false;drawDialBackground(0,0,LCD_WIDTH,LCD_HEIGHT);drawPageDots();}

@@ -108,6 +108,8 @@ String navDir = "";           // 当前方向
 int navDist = 0;              // 当前距离（米）
 float navAngle = NAN;         // v1.8 路口实际转弯角度；NAN = 没有，用标准角度
 unsigned long lastRxMs = 0;   // 最近一次收到任何消息的时间
+uint32_t lastBulkActivityMs = 0; // 最近一次收到大块地图/位图分片的时间（供 TPMS 扫描退避）
+uint8_t activeBulkMask = 0;      // bit 1..5：当前未收完的大块地图/路线/路口图通道
 bool staleShown = false;      // 是否正在显示“数据中断”提示
 bool navDirty = false;        // 导航画面需要重画
 

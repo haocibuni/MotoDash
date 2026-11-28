@@ -1,0 +1,17 @@
+{
+  "name": "MotoDash 1.75\" AMOLED Firmware",
+  "version": "7.12.10-pages.4-local.18",
+  "home_assistant_domain": "motodash",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "../../releases/firmware/MotoNav_universal_1.75_v7.12.10-pages.4-local.18_panel0_full_0x0.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,9 @@ void tpmsInit() {
     float lo = pr.getFloat("low", 1.80f);
     float hi = pr.getFloat("high", 3.20f);
     if (lo >= 0.5f && lo < hi && hi <= 6.0f) { tpms.lowBar = lo; tpms.highBar = hi; }
+    int ht = pr.getInt("htemp", 65);
+    if (ht >= 40 && ht <= 110) tpms.highTempC = ht;
+    tpms.usePsi = pr.getBool("psi", false);
     pr.end();
   }
 }
@@ -31,6 +34,8 @@ void tpmsSaveConfig() {
   pr.putString("rear", tpms.rearMac);
   pr.putFloat("low", tpms.lowBar);
   pr.putFloat("high", tpms.highBar);
+  pr.putInt("htemp", tpms.highTempC);
+  pr.putBool("psi", tpms.usePsi);
   pr.end();
 }
 
@@ -52,8 +57,10 @@ void drawHomeTpms() {
     gfx->fillRoundRect(cx - 46, 316, 92, 25, 12, DIAL_PANEL);
     gfx->drawRoundRect(cx - 46, 316, 92, 25, 12, border);
     char label[16];
-    if (fresh) snprintf(label, sizeof(label), "%s %.2f", tag, r.bar);
-    else snprintf(label, sizeof(label), "%s --", tag);
+    if (fresh) {
+      if (tpms.usePsi) snprintf(label, sizeof(label), "%s %.0f", tag, TpmsMonitor::barToPsi(r.bar));
+      else snprintf(label, sizeof(label), "%s %.2f", tag, r.bar);
+    } else snprintf(label, sizeof(label), "%s --", tag);
     printCentered(label, cx, 321, 2, ink);
   };
   if (fFresh || tpms.frontMac[0]) drawPill(CX - 115, "F", tpms.front, fFresh);
@@ -114,6 +121,7 @@ void tpmsTick() {
   }
   if (!tpmsDiscoverActive && !tpms.hasBinding()) return;
   if (tpmsScanRunning || pairOn || callOn || powerOffPending) return;
+  if (TpmsMonitor::shouldYieldScan(tpmsDiscoverActive, activeBulkMask != 0, lastBulkActivityMs, now)) return;
   static uint32_t lastScanAt = 0;
   const uint32_t interval = tpmsDiscoverActive ? 2500UL : 15000UL;
   if (lastScanAt && now - lastScanAt < interval) return;

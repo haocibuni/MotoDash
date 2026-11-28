@@ -7,6 +7,7 @@ void handleBulk(const uint8_t *d, int n) {
   int parts = d[3] | (d[4] << 8), seq = d[5] | (d[6] << 8);
   uint32_t total = (uint32_t)rd32(d + 7), off = (uint32_t)rd32(d + 11);
   if (type < 1 || type > 5) return;
+  lastBulkActivityMs = millis();
   Bulk &b = bulks[type];
   if (!b.buf || total == 0 || total > b.cap || parts == 0 || parts > 4096 || seq >= parts) return;
   if (id != b.id || total != b.total || parts != b.parts) {     // 新的一份：从头开始收
@@ -14,6 +15,7 @@ void handleBulk(const uint8_t *d, int n) {
     memset(b.mask, 0, sizeof(b.mask));
   }
   if (b.done) { pendingAck = "K," + String(type) + "," + String(id); return; }   // 重复的：再确认一次
+  activeBulkMask |= (uint8_t)(1U << type);
   uint32_t len = n - 15;
   if (off >= total) return;
   if (off + len > total) len = total - off;
@@ -23,6 +25,7 @@ void handleBulk(const uint8_t *d, int n) {
     b.got++;
   }
   if (b.got >= b.parts) {
+    activeBulkMask &= (uint8_t)~(1U << type);
     b.done = true;
     if (type == 1) {
       uint8_t *t = mapShow; mapShow = b.buf; b.buf = t;   // 交换：新图显示，旧缓冲留着收下一块

@@ -88,26 +88,118 @@ final class RideRecorder: ObservableObject {
     private var pendingForwardG: Double?
     private var pendingPeakG: Double?
     private var pendingTelemetryAt = Date.distantPast
-    private let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Rides", isDirectory: true)
-    private init() {
+    private let root: URL
+    private var activeJournalHandle: FileHandle?
+    private var activeJournalURL: URL?
+
+    convenience private init() {
+        let defaultRoot = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Rides", isDirectory: true)
+        self.init(root: defaultRoot)
+    }
+
+    init(root: URL) {
+        self.root = root
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where file.pathExtension == "json" {
+            let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            for file in files where file.pathExtension == "json" {
                 if var ride = try? JSONDecoder().decode(Ride.self, from: Data(contentsOf: file)) {
-                    if ride.ended == nil { ride.ended = ride.fixes.last?.time ?? ride.started; try write(ride) }
+                    let journal = journalURL(for: ride.id)
+                    let recoveredFromJournal = mergeJournalIfPresent(into: &ride, at: journal)
+                    if ride.ended == nil || recoveredFromJournal {
+                        ride.ended = ride.fixes.last?.time ?? ride.started
+                        try write(ride)
+                        try? FileManager.default.removeItem(at: journal)
+                    }
                     rides.append(ride)
                 }
             }
             rides.sort { $0.started > $1.started }
         } catch { self.error = "骑行记录读取失败：\(error.localizedDescription)" }
     }
-    private func write(_ ride: Ride) throws {
-        try JSONEncoder().encode(ride).write(to: root.appendingPathComponent(ride.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+
+    private func rideURL(for id: UUID) -> URL {
+        root.appendingPathComponent(id.uuidString + ".json")
     }
+
+    private func journalURL(for id: UUID) -> URL {
+        root.appendingPathComponent(id.uuidString + ".fixes.jsonl")
+    }
+
+    private func write(_ ride: Ride) throws {
+        try JSONEncoder().encode(ride).write(to: rideURL(for: ride.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private func closeActiveJournal() {
+        if let handle = activeJournalHandle {
+            try? handle.close()
+            activeJournalHandle = nil
+        }
+        activeJournalURL = nil
+    }
+
+    private func openActiveJournal(for id: UUID) {
+        closeActiveJournal()
+        let url = journalURL(for: id)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(
+                atPath: url.path,
+                contents: nil,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            activeJournalHandle = handle
+            activeJournalURL = url
+        } catch {
+            self.error = "轨迹日志打开失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func appendFixToJournal(_ fix: Fix, rideID: UUID) {
+        if activeJournalHandle == nil || activeJournalURL != journalURL(for: rideID) {
+            openActiveJournal(for: rideID)
+        }
+        guard let handle = activeJournalHandle else { return }
+        do {
+            var line = try JSONEncoder().encode(fix)
+            line.append(0x0A) // '\n'
+            try handle.write(contentsOf: line)
+        } catch {
+            self.error = "轨迹点追加失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func mergeJournalIfPresent(into ride: inout Ride, at url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
+        let decoder = JSONDecoder()
+        var mergedAny = false
+        for rawLine in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+            // Silently ignore a truncated trailing line if the app crashed mid-write.
+            guard let fix = try? decoder.decode(Fix.self, from: Data(rawLine)) else { continue }
+            if let last = ride.fixes.last {
+                guard fix.time > last.time else { continue }
+                let distance = CLLocation(latitude: last.lat, longitude: last.lng)
+                    .distance(from: CLLocation(latitude: fix.lat, longitude: fix.lng))
+                ride.meters += max(0, distance)
+            }
+            ride.fixes.append(fix)
+            mergedAny = true
+        }
+        return mergedAny
+    }
+
     func start(_ mode: String, startName: String? = nil, endName: String? = nil) {
         finish()
         pendingLeanDeg = nil; pendingForwardG = nil; pendingPeakG = nil; pendingTelemetryAt = .distantPast
-        active = Ride(started: Date(), mode: mode, startName: startName, endName: endName); checkpoint()
+        let ride = Ride(started: Date(), mode: mode, startName: startName, endName: endName)
+        active = ride
+        checkpointMetadata()
+        openActiveJournal(for: ride.id)
     }
     func recordTelemetry(leanDeg: Double, forwardG: Double, peakG: Double) {
         guard leanDeg.isFinite, forwardG.isFinite, peakG.isFinite else { return }
@@ -134,20 +226,33 @@ final class RideRecorder: ObservableObject {
         let fwd = freshTelem ? pendingForwardG : nil
         let pk = freshTelem ? pendingPeakG : nil
         pendingLeanDeg = nil; pendingForwardG = nil; pendingPeakG = nil
-        ride.fixes.append(Fix(lat: l.coordinate.latitude, lng: l.coordinate.longitude, time: l.timestamp,
-                              speed: max(0, l.speed), leanDeg: lean, forwardG: fwd, peakG: pk))
-        active = ride; checkpoint()
+        let newFix = Fix(lat: l.coordinate.latitude, lng: l.coordinate.longitude, time: l.timestamp,
+                         speed: max(0, l.speed), leanDeg: lean, forwardG: fwd, peakG: pk)
+        ride.fixes.append(newFix)
+        active = ride
+        appendFixToJournal(newFix, rideID: ride.id)
     }
-    private func checkpoint() {
+    private func checkpointMetadata() {
         guard let ride = active else { return }
         do { try write(ride) } catch { self.error = "轨迹保存失败：\(error.localizedDescription)" }
     }
     func finish() {
-        guard var ride = active else { return }; ride.ended = Date(); active = nil
-        do { try write(ride); rides.insert(ride, at: 0) } catch { self.error = "轨迹保存失败：\(error.localizedDescription)" }
+        guard var ride = active else { return }
+        ride.ended = ride.fixes.last?.time ?? Date()
+        active = nil
+        closeActiveJournal()
+        do {
+            try write(ride)
+            try? FileManager.default.removeItem(at: journalURL(for: ride.id))
+            rides.insert(ride, at: 0)
+        } catch { self.error = "轨迹保存失败：\(error.localizedDescription)" }
     }
     func remove(_ ride: Ride) {
-        do { try FileManager.default.removeItem(at: root.appendingPathComponent(ride.id.uuidString + ".json")); rides.removeAll { $0.id == ride.id } }
+        do {
+            try FileManager.default.removeItem(at: rideURL(for: ride.id))
+            try? FileManager.default.removeItem(at: journalURL(for: ride.id))
+            rides.removeAll { $0.id == ride.id }
+        }
         catch { self.error = error.localizedDescription }
     }
     func resolveAddresses(for id: UUID, force: Bool = false) {

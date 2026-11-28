@@ -49,6 +49,28 @@ int main() {
 
   // Stale check after 5 minutes
   assert(!m.isFresh(m.front, 400000));
-  std::puts("PASS: TPMS MAC binding, Sysgration decode, low-pressure alert, status format, staleness");
+
+  // High-temperature alert check (normal pressure 2.30 Bar, temp 68 C >= 65 C)
+  const uint8_t pktHot[18] = {
+    0x00, 0x01,
+    0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33,
+    0x70, 0x82, 0x03, 0x00, // 230000 Pa LE = 2.30 Bar
+    0x90, 0x1A, 0x00, 0x00, // 6800 = 68.00 C LE
+    90, 0
+  };
+  assert(m.onAdvertisement("aa:bb:cc:11:22:33", pktHot, sizeof(pktHot), 500000, &bound));
+  assert(bound);
+  assert(m.front.tempC == 68);
+  assert(m.isAlert(m.front, 500000));
+  assert(fabsf(TpmsMonitor::barToPsi(2.0f) - 29.00754f) < 0.01f);
+
+  // Bulk transfer yield policy
+  assert(TpmsMonitor::shouldYieldScan(false, true, 0, 10000));
+  assert(TpmsMonitor::shouldYieldScan(false, false, 9500, 10000));
+  assert(!TpmsMonitor::shouldYieldScan(false, false, 7000, 10000));
+  assert(!TpmsMonitor::shouldYieldScan(false, false, 0, 10000));
+  assert(!TpmsMonitor::shouldYieldScan(true, true, 9999, 10000));
+
+  std::puts("PASS: TPMS MAC binding, Sysgration decode, low-pressure & overheat alerts, bulk yield, status format, staleness");
   return 0;
 }

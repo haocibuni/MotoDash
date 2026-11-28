@@ -7,6 +7,7 @@ void handleBitmap(const uint8_t *d, int n) {
   int w = d[5] | (d[6] << 8), h = d[7];
   int off = d[8] | (d[9] << 8);
   if (slot >= IMG_SLOTS) return;
+  lastBulkActivityMs = millis();
   TextImg &im = imgs[slot];
   const bool cover = slot == MUSIC_COVER_SLOT;
   if (w == 0 || h == 0 || parts == 0) {          // 空图：清掉这一栏

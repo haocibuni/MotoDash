@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MotoDash 在线一键烧录 · Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --card: #131a2e;
+      --border: #243052;
+      --text: #e8eefc;
+      --muted: #93a3c7;
+      --accent: #38bdf8;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top, #172342 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    .subtitle { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+    .flash-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      text-align: center;
+      margin: 18px 0;
+    }
+    esp-web-install-button {
+      --esp-tools-button-color: #0284c7;
+      --esp-tools-button-text-color: #ffffff;
+      --esp-tools-button-border-radius: 10px;
+    }
+    .steps {
+      margin: 16px 0 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.8;
+    }
+    .tip {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.25);
+      color: #fde68a;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    code {
+      background: rgba(255, 255, 255, 0.08);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    .footer {
+      margin-top: 20px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">Waveshare ESP32-S3-Touch-AMOLED-1.75 · panel0</span>
+    <h1>MotoDash 浏览器一键烧录</h1>
+    <p class="subtitle">
+      无需安装 Python、esptool 或驱动。使用桌面版 <strong>Chrome / Edge</strong> 通过数据线连接圆屏，即可直接写入最新全量固件
+      <code>v7.12.10-pages.4-local.18</code>。
+    </p>
+
+    <div class="flash-box">
+      <esp-web-install-button manifest="./manifest.json">
+        <button slot="activate" style="padding:12px 24px;border:none;border-radius:10px;background:#0284c7;color:#fff;font-size:15px;font-weight:600;cursor:pointer;">
+          连接并烧录 MotoDash 固件
+        </button>
+        <span slot="unsupported">当前浏览器不支持 WebSerial，请使用桌面版 Chrome 或 Edge 打开此页面。</span>
+        <span slot="not-allowed">当前页面需要通过 HTTPS 或 localhost 访问才能启用串口烧录。</span>
+      </esp-web-install-button>
+    </div>
+
+    <ol class="steps">
+      <li>使用支持数据传输的 USB-C 数据线将 1.75 寸圆屏连接到电脑。</li>
+      <li>点击上方蓝色按钮，在弹出的串口列表中选择 <code>USB JTAG/serial debug unit</code>。</li>
+      <li>按提示确认烧录，等待进度条完成（约 30~60 秒），设备将自动重启。</li>
+    </ol>
+
+    <div class="tip">
+      <strong>无法识别串口或烧录失败？</strong> 先按住圆屏侧面 <code>BOOT</code> 键不放，再短按一下 <code>RESET</code> / 插上 USB 线进入下载模式，然后松开 <code>BOOT</code> 键重试。此页面默认写入全量镜像（<code>0x0</code>），会初始化分区表。
+    </div>
+
+    <div class="footer">
+      <span>分区：16MB (<code>app3M_fat9M_16MB</code>)</span>
+      <a href="../../README.md">返回 MotoDash 项目主页</a>
+    </div>
+  </main>
+</body>
+</html>
