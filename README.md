@@ -1,6 +1,20 @@
 # MotoDash
 
-摩托车智能圆形仪表盘（ESP32-S3 固件 + iOS / Android 伴侣 App），基于 MotoNav 深度定制整理。
+摩托车智能圆形仪表盘（ESP32-S3 固件 + iOS / Android 伴侣 App）。
+
+## 效果预览
+
+### 1.75 寸小圆屏固件（导航小地图 / 压弯倾角与 G 值仪表 / 桌面专注）
+
+![MotoDash 小圆屏界面](docs/images/round-screen.jpg)
+
+### iOS 伴侣端（SwiftUI）
+
+![MotoDash iOS 伴侣端](docs/images/ios-app.png)
+
+### Android 伴侣端（Standard / Countdown）
+
+![MotoDash Android 伴侣端](docs/images/android-app.png)
 
 ## 当前基准版本
 
@@ -25,7 +39,7 @@ MotoDash/
 │   ├── ios/             # MotoNav-0.16.2-build28-layout16-unsigned.ipa
 │   └── firmware/        # 1.75 寸 panel0 full / app 固件 bin
 ├── scripts/             # iOS 打包与 macOS 烧录脚本
-├── docs/                # 安装、BLE HID、媒体控制等文档
+├── docs/                # 安装文档与展示图
 └── licenses/            # 第三方开源协议
 ```
 
@@ -38,7 +52,3 @@ MotoDash/
 ### 2. 本地源码构建
 - **iOS**：首次拉取后在 `ios/` 目录执行 `pod install`，然后打开 `ios/MotoNav.xcworkspace` 或运行 `scripts/build-ios.sh`。
 - **固件**：参考 `firmware/README.md` 与 `firmware/build.py`。
-
-## 致谢与协议
-
-本项目基于上游开源项目 [onescat/MotoNav](https://github.com/onescat/MotoNav) 与 [Koo0527/MotoNav-143c](https://github.com/Koo0527/MotoNav-143c) 进行二次开发与整合，遵循仓库根目录 [LICENSE.md](LICENSE.md) 及 `licenses/` 中的相关协议。
