@@ -1,0 +1,51 @@
+# Local tools, caches and build outputs
+.tools/
+output/
+**/.gradle/
+**/.kotlin/
+**/.local/
+**/.build/
+**/build/
+**/dist/
+**/local.properties
+**/personal.properties
+**/keystore/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.apk
+*.aab
+*.log
+.env
+.env.*
+private*
+
+# iOS generated dependencies and local signing
+**/Pods/
+**/DerivedData/
+**/xcuserdata/
+*.xcuserstate
+.DS_Store
+
+# Signing profiles and archives
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.dSYM/
+
+# Keep latest release artifacts under releases/
+!releases/
+!releases/**
+!releases/**/*.ipa
+!releases/**/*.bin
+
+# Python & Java bytecode
+__pycache__/
+*.pyc
+*.pk8
+*.x509.pem
+*.idsig
+*.class
