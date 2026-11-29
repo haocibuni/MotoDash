@@ -222,6 +222,9 @@ final class TpmsManager: ObservableObject {
     @Published var rearMac: String { didSet { ud.set(rearMac, forKey: "tpms_rear_mac") } }
     @Published var lowBar: Double { didSet { ud.set(lowBar, forKey: "tpms_low_bar") } }
     @Published var highBar: Double { didSet { ud.set(highBar, forKey: "tpms_high_bar") } }
+    @Published var highTempC: Int { didSet { ud.set(highTempC, forKey: "tpms_high_temp") } }
+    @Published var usePsi: Bool { didSet { ud.set(usePsi, forKey: "tpms_use_psi") } }
+    @Published var voiceAlert: Bool { didSet { ud.set(voiceAlert, forKey: "tpms_voice_alert") } }
 
     @Published private(set) var frontBar: Double?
     @Published private(set) var frontTemp: Int?
@@ -231,6 +234,8 @@ final class TpmsManager: ObservableObject {
     @Published private(set) var rearBattery: Int?
     @Published private(set) var discovered: [Sensor] = []
     @Published var scanning = false
+    private var lastFrontAlertAt = Date.distantPast
+    private var lastRearAlertAt = Date.distantPast
 
     private init() {
         frontMac = ud.string(forKey: "tpms_front_mac") ?? ""
@@ -240,19 +245,48 @@ final class TpmsManager: ObservableObject {
         let resolvedLow = lo >= 0.5 ? lo : 1.80
         lowBar = resolvedLow
         highBar = hi > resolvedLow ? hi : 3.20
+        let ht = ud.integer(forKey: "tpms_high_temp")
+        highTempC = (ht >= 40 && ht <= 110) ? ht : 65
+        usePsi = ud.bool(forKey: "tpms_use_psi")
+        voiceAlert = ud.object(forKey: "tpms_voice_alert") == nil ? true : ud.bool(forKey: "tpms_voice_alert")
+    }
+
+    var unitLabel: String { usePsi ? "PSI" : "Bar" }
+
+    func formatPressure(_ bar: Double) -> String {
+        usePsi ? String(format: "%.0f", bar * 14.50377) : String(format: "%.2f", bar)
     }
 
     var summaryText: String {
         if let f = frontBar, let r = rearBar {
-            return String(format: "前 %.2f / 后 %.2f Bar", f, r)
+            return "前 \(formatPressure(f)) / 后 \(formatPressure(r)) \(unitLabel)"
         }
         if !frontMac.isEmpty || !rearMac.isEmpty { return "已绑定，等待胎压广播" }
         return "蓝牙外置胎压帽绑定与预警"
     }
 
-    func isAlert(_ bar: Double?) -> Bool {
-        guard let bar = bar else { return false }
-        return bar < lowBar || bar > highBar
+    func isAlert(_ bar: Double?, temp: Int? = nil) -> Bool {
+        if let bar = bar, (bar < lowBar || bar > highBar) { return true }
+        if let temp = temp, temp >= highTempC { return true }
+        return false
+    }
+
+    private func maybeSpeakAlert(wheel: String, bar: Double?, temp: Int?, lastAt: inout Date) {
+        guard voiceAlert else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastAt) >= 90 else { return }
+        var reason: String?
+        if let bar = bar, bar < lowBar {
+            reason = "注意，\(wheel)胎压过低，当前 \(formatPressure(bar)) \(usePsi ? "PSI" : "巴")"
+        } else if let bar = bar, bar > highBar {
+            reason = "注意，\(wheel)胎压过高，当前 \(formatPressure(bar)) \(usePsi ? "PSI" : "巴")"
+        } else if let temp = temp, temp >= highTempC {
+            reason = "注意，\(wheel)胎温过高，当前 \(temp) 度"
+        }
+        if let text = reason {
+            lastAt = now
+            Speech.shared.speak(text)
+        }
     }
 
     func receiveStatus(_ p: [String]) {
@@ -265,6 +299,8 @@ final class TpmsManager: ObservableObject {
         rearBar = rb >= 0 ? Double(rb) / 100.0 : nil
         rearTemp = rt > -90 ? rt : nil
         rearBattery = rbat >= 0 ? rbat : nil
+        maybeSpeakAlert(wheel: "前轮", bar: frontBar, temp: frontTemp, lastAt: &lastFrontAlertAt)
+        maybeSpeakAlert(wheel: "后轮", bar: rearBar, temp: rearTemp, lastAt: &lastRearAlertAt)
     }
 
     func receiveDiscovered(_ p: [String]) {
@@ -289,7 +325,11 @@ final class TpmsManager: ObservableObject {
     }
 
     func syncLimits() {
-        BleLink.shared.sendOnce("#TPMS,LIM,\(Int((lowBar * 100).rounded())),\(Int((highBar * 100).rounded()))")
+        BleLink.shared.sendOnce("#TPMS,LIM,\(Int((lowBar * 100).rounded())),\(Int((highBar * 100).rounded())),\(highTempC)")
+    }
+
+    func syncUnit() {
+        BleLink.shared.sendOnce("#TPMS,UNIT,\(usePsi ? 1 : 0)")
     }
 
     func startScan() {
@@ -316,6 +356,7 @@ final class TpmsManager: ObservableObject {
         if !frontMac.isEmpty { BleLink.shared.sendOnce("#TPMS,F,\(frontMac)") }
         if !rearMac.isEmpty { BleLink.shared.sendOnce("#TPMS,R,\(rearMac)") }
         syncLimits()
+        syncUnit()
         BleLink.shared.sendOnce("#TPMS?")
     }
 }
@@ -330,8 +371,8 @@ struct TpmsSettingsView: View {
         Form {
             Section("实时胎压") {
                 HStack(spacing: 12) {
-                    wheelCard(title: "前轮", bar: tpms.frontBar, temp: tpms.frontTemp, bat: tpms.frontBattery, alert: tpms.isAlert(tpms.frontBar))
-                    wheelCard(title: "后轮", bar: tpms.rearBar, temp: tpms.rearTemp, bat: tpms.rearBattery, alert: tpms.isAlert(tpms.rearBar))
+                    wheelCard(title: "前轮", bar: tpms.frontBar, temp: tpms.frontTemp, bat: tpms.frontBattery, alert: tpms.isAlert(tpms.frontBar, temp: tpms.frontTemp))
+                    wheelCard(title: "后轮", bar: tpms.rearBar, temp: tpms.rearTemp, bat: tpms.rearBattery, alert: tpms.isAlert(tpms.rearBar, temp: tpms.rearTemp))
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
                 .listRowBackground(Color.clear)
@@ -351,7 +392,7 @@ struct TpmsSettingsView: View {
                         HStack {
                             Text(s.mac).font(.subheadline.monospaced().bold())
                             Spacer()
-                            Text(String(format: "%.2f Bar · %d°C", s.bar, s.tempC)).font(.caption).foregroundColor(AppTheme.sub)
+                            Text("\(tpms.formatPressure(s.bar)) \(tpms.unitLabel) · \(s.tempC)°C").font(.caption).foregroundColor(AppTheme.sub)
                         }
                         HStack(spacing: 10) {
                             Button("设为前轮") { frontInput = s.mac; tpms.bindFront(s.mac) }.buttonStyle(.bordered)
@@ -372,11 +413,16 @@ struct TpmsSettingsView: View {
                     Button("保存") { tpms.bindRear(rearInput) }.disabled(!ble.isReady)
                 }
             }
-            Section("报警阈值") {
+            Section("报警阈值与单位") {
                 Stepper(String(format: "低压预警：%.2f Bar", tpms.lowBar), value: $tpms.lowBar, in: 1.0...2.8, step: 0.05)
                     .onChange(of: tpms.lowBar) { _ in tpms.syncLimits() }
                 Stepper(String(format: "高压预警：%.2f Bar", tpms.highBar), value: $tpms.highBar, in: 2.2...4.5, step: 0.05)
                     .onChange(of: tpms.highBar) { _ in tpms.syncLimits() }
+                Stepper("高温预警：\(tpms.highTempC)°C", value: $tpms.highTempC, in: 45...95, step: 5)
+                    .onChange(of: tpms.highTempC) { _ in tpms.syncLimits() }
+                Toggle("显示单位使用 PSI", isOn: $tpms.usePsi)
+                    .onChange(of: tpms.usePsi) { _ in tpms.syncUnit() }
+                Toggle("头盔蓝牙语音播报异常", isOn: $tpms.voiceAlert)
             }
             Section("调试与重置") {
                 Button("发送模拟胎压到圆屏（前 2.25 / 后 2.50）") { tpms.simulatePreview() }.disabled(!ble.isReady)
@@ -397,10 +443,10 @@ struct TpmsSettingsView: View {
                 Spacer()
                 if let bat = bat { Text("\(bat)%").font(.caption2).foregroundColor(AppTheme.sub) }
             }
-            Text(bar.map { String(format: "%.2f", $0) } ?? "--")
+            Text(bar.map { tpms.formatPressure($0) } ?? "--")
                 .font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundColor(alert ? AppTheme.red : AppTheme.text)
-            Text(temp.map { "Bar · \($0)°C" } ?? "Bar · 等待数据")
+            Text(temp.map { "\(tpms.unitLabel) · \($0)°C" } ?? "\(tpms.unitLabel) · 等待数据")
                 .font(.caption).foregroundColor(alert ? AppTheme.red : AppTheme.sub)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)

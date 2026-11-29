@@ -41,6 +41,8 @@ final class NaviBridge: NSObject, ObservableObject {
     private var crossImgId = 0
     private var lastCrossJpeg: Data?
     private var crossVisible = false
+    private var sdkCrossVisible = false             // 高德原生放大图正在显示（优先于后台 CPU 兜底图）
+    private var fallbackCrossKey = ""               // 后台锁屏 CPU 自绘路口简图已发送的路口标识
     @Published var uiSuggestMin = 0                 // 更快路线能省几分钟（0 = 没有）
     @Published var uiRemainM = 0                    // iOS v0.6 剩余里程（米）、剩余时间（秒），首页显示
     @Published var uiRemainS = 0
@@ -524,7 +526,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lastLaneMsg = ""; lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
         suggestRoute = nil; uiSuggestMin = 0; suggestTimer?.invalidate()
         uiDir = ""; uiDist = -1; uiRoad = ""; extraInfo = ""
-        crossImage = nil; lastCrossJpeg = nil; crossVisible = false
+        crossImage = nil; lastCrossJpeg = nil; crossVisible = false; sdkCrossVisible = false; fallbackCrossKey = ""
     }
 
     /// 高德转向图标编号 → 圆屏方向代码（和安卓版一样）
@@ -1141,6 +1143,11 @@ extension NaviBridge {
             let ak = "\(rk):\(step):\(icon)"
             if ak != angleKey { angleKey = ak; curAngle = turnAngle(step: step, icon: icon, dir: dir) }
             updateRouteFacilities(r, key: rk, remain: n.routeRemainDistance)
+            updateBackgroundCrossFallback(route: r, routeKey: rk, step: step, icon: icon, dir: dir,
+                                          stepRemain: n.segmentRemainDistance, nextRoad: n.nextRoadName ?? "")
+        } else {
+            updateBackgroundCrossFallback(route: nil, routeKey: lastRouteKey, step: step, icon: icon, dir: dir,
+                                          stepRemain: n.segmentRemainDistance, nextRoad: n.nextRoadName ?? "")
         }
         uiRemainM = n.routeRemainDistance; uiRemainS = n.routeRemainTime
         baseDist = n.segmentRemainDistance
@@ -1228,6 +1235,47 @@ extension NaviBridge {
     @objc(driveManager:showCrossImage:)
     func mnCrossShow(_ m: AMapNaviDriveManager, image: UIImage?) {
         guard navigating, let img = image else { return }
+        sdkCrossVisible = true
+        fallbackCrossKey = ""
+        publishCrossImage(img)
+    }
+
+    @objc(driveManagerHideCrossImage:)
+    func mnCrossHide(_ m: AMapNaviDriveManager) {
+        sdkCrossVisible = false
+        fallbackCrossKey = ""
+        clearCrossImage(sendHide: true)
+    }
+
+    /// 回到前台时清掉锁屏后台生成的兜底简图，交回高德原生放大图
+    func onAppForeground() {
+        guard !sdkCrossVisible, !fallbackCrossKey.isEmpty else { return }
+        fallbackCrossKey = ""
+        clearCrossImage(sendHide: true)
+    }
+
+    /// 锁屏 / 后台时高德 GPU 路口放大图不可用，改用纯 CPU 按路线几何绘制 224×144 路口简图兜底
+    private func updateBackgroundCrossFallback(route: AMapNaviRoute?, routeKey: String, step: Int, icon: Int,
+                                               dir: String, stepRemain: Int, nextRoad: String) {
+        guard !sdkCrossVisible else { return }
+        let inBackground = UIApplication.shared.applicationState != .active
+        let shouldShow = inBackground && navigating && dir != "S" && stepRemain > 0 && stepRemain <= 300
+        guard shouldShow else {
+            if !fallbackCrossKey.isEmpty {
+                fallbackCrossKey = ""
+                clearCrossImage(sendHide: true)
+            }
+            return
+        }
+        let key = "\(routeKey):\(step):\(icon)"
+        if key == fallbackCrossKey { return }
+        guard let img = BackgroundCrossRenderer.render(route: route, step: step, dir: dir,
+                                                       angle: curAngle, nextRoad: nextRoad) else { return }
+        fallbackCrossKey = key
+        publishCrossImage(img)
+    }
+
+    private func publishCrossImage(_ img: UIImage) {
         crossImage = img
         crossVisible = true
         guard let jpeg = Self.encodeCrossJpeg(img) else { return }
@@ -1237,16 +1285,13 @@ extension NaviBridge {
         BleLink.shared.sendBulk(type: Self.TYPE_CROSS, id: crossImgId, data: jpeg)
     }
 
-    @objc(driveManagerHideCrossImage:)
-    func mnCrossHide(_ m: AMapNaviDriveManager) {
-        clearCrossImage(sendHide: true)
-    }
-
     private func clearCrossImage(sendHide: Bool) {
         let wasVisible = crossVisible || crossImage != nil || lastCrossJpeg != nil
         crossImage = nil
         lastCrossJpeg = nil
         crossVisible = false
+        sdkCrossVisible = false
+        fallbackCrossKey = ""
         BleLink.shared.cancelCrossTransfer()
         if sendHide && wasVisible { BleLink.shared.send("#X,0") }
     }
@@ -1294,5 +1339,222 @@ extension NaviBridge {
     @objc(driveManager:updateTrafficStatus:)
     func mnTraffic(_ m: AMapNaviDriveManager, status: [AMapNaviTrafficStatus]?) {
         if navigating { pushTraffic(status) }
+    }
+}
+
+/// 锁屏 / 后台兜底路口简图（纯 CPU CoreGraphics 绘制，不触发 Metal/OpenGL，iOS 后台安全）
+private enum BackgroundCrossRenderer {
+    static func render(route: AMapNaviRoute?, step: Int, dir: String, angle: Int?, nextRoad: String) -> UIImage? {
+        let size = CGSize(width: 224, height: 144)
+        let cx: CGFloat = 112, cy: CGFloat = 86
+        let (inPts, outPts) = junctionPaths(route: route, step: step, dir: dir, angle: angle, cx: cx, cy: cy)
+
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let cg = ctx.cgContext
+
+            // 深色车机夜视底色
+            UIColor(red: 0.06, green: 0.09, blue: 0.15, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // 轻微参考网格，增强空间感
+            cg.setStrokeColor(UIColor(white: 1, alpha: 0.05).cgColor)
+            cg.setLineWidth(1)
+            for y in stride(from: CGFloat(36), to: size.height, by: 24) {
+                cg.move(to: CGPoint(x: 8, y: y))
+                cg.addLine(to: CGPoint(x: size.width - 8, y: y))
+            }
+            cg.strokePath()
+
+            // 路口未选直行延伸淡色背景路（让分叉/转弯形态更直观）
+            if dir != "A" {
+                cg.saveGState()
+                cg.setLineCap(.round)
+                cg.setStrokeColor(UIColor(red: 0.16, green: 0.21, blue: 0.30, alpha: 0.75).cgColor)
+                cg.setLineWidth(20)
+                cg.move(to: CGPoint(x: cx, y: cy))
+                cg.addLine(to: CGPoint(x: cx, y: 34))
+                cg.strokePath()
+                cg.restoreGState()
+            }
+
+            let full = inPts + Array(outPts.dropFirst())
+
+            // 道路外框与路面
+            strokePolyline(cg, pts: full, width: 26, color: UIColor(red: 0.25, green: 0.33, blue: 0.45, alpha: 1))
+            strokePolyline(cg, pts: full, width: 22, color: UIColor(red: 0.14, green: 0.19, blue: 0.28, alpha: 1))
+
+            // 引导路线高亮描边 + 青蓝主线
+            strokePolyline(cg, pts: full, width: 10, color: UIColor(red: 0.00, green: 0.52, blue: 0.78, alpha: 0.45))
+            strokePolyline(cg, pts: full, width: 6, color: UIColor(red: 0.05, green: 0.85, blue: 1.00, alpha: 1))
+
+            // 终点标记或出路口方向箭头
+            if dir == "A", let tip = full.last {
+                UIColor(red: 1.0, green: 0.35, blue: 0.25, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: tip.x - 8, y: tip.y - 8, width: 16, height: 16))
+                UIColor.white.setFill()
+                cg.fillEllipse(in: CGRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7))
+            } else if full.count >= 2 {
+                drawArrowhead(cg, from: full[full.count - 2], to: full[full.count - 1])
+            }
+
+            // 顶部路名 / 转向标题胶囊
+            let title: String
+            if dir == "A" { title = "前方到达目的地" }
+            else if !nextRoad.isEmpty { title = "进入 \(nextRoad)" }
+            else { title = dirTitle(dir) }
+
+            let pillRect = CGRect(x: 10, y: 6, width: size.width - 20, height: 24)
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: 8)
+            UIColor(red: 0.02, green: 0.04, blue: 0.08, alpha: 0.82).setFill()
+            pillPath.fill()
+            UIColor(white: 1, alpha: 0.16).setStroke()
+            pillPath.lineWidth = 1
+            pillPath.stroke()
+
+            let para = NSMutableParagraphStyle()
+            para.alignment = .center
+            para.lineBreakMode = .byTruncatingTail
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: UIColor.white,
+                .paragraphStyle: para
+            ]
+            (title as NSString).draw(in: pillRect.insetBy(dx: 8, dy: 4), withAttributes: attrs)
+        }
+    }
+
+    private static func dirTitle(_ dir: String) -> String {
+        switch dir {
+        case "L": return "前方左转"
+        case "R": return "前方右转"
+        case "SL": return "前方左前方"
+        case "SR": return "前方右前方"
+        case "U": return "前方掉头"
+        case "A": return "前方目的地"
+        default: return "前方路口"
+        }
+    }
+
+    private static func strokePolyline(_ cg: CGContext, pts: [CGPoint], width: CGFloat, color: UIColor) {
+        guard pts.count >= 2 else { return }
+        cg.saveGState()
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+        cg.setStrokeColor(color.cgColor)
+        cg.setLineWidth(width)
+        cg.move(to: pts[0])
+        for p in pts.dropFirst() { cg.addLine(to: p) }
+        cg.strokePath()
+        cg.restoreGState()
+    }
+
+    private static func drawArrowhead(_ cg: CGContext, from a: CGPoint, to b: CGPoint) {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len = hypot(dx, dy)
+        guard len > 0.5 else { return }
+        let ux = dx / len, uy = dy / len
+        let nx = -uy, ny = ux
+        let tip = CGPoint(x: b.x + ux * 6, y: b.y + uy * 6)
+        let base = CGPoint(x: b.x - ux * 8, y: b.y - uy * 8)
+        let left = CGPoint(x: base.x + nx * 8, y: base.y + ny * 8)
+        let right = CGPoint(x: base.x - nx * 8, y: base.y - ny * 8)
+        cg.saveGState()
+        cg.setFillColor(UIColor.white.cgColor)
+        cg.move(to: tip)
+        cg.addLine(to: left)
+        cg.addLine(to: right)
+        cg.closePath()
+        cg.fillPath()
+        cg.restoreGState()
+    }
+
+    private static func junctionPaths(route: AMapNaviRoute?, step: Int, dir: String, angle: Int?,
+                                      cx: CGFloat, cy: CGFloat) -> ([CGPoint], [CGPoint]) {
+        if dir == "U" {
+            let inP = [CGPoint(x: cx + 16, y: 136), CGPoint(x: cx + 16, y: cy)]
+            let outP = [
+                CGPoint(x: cx + 16, y: cy),
+                CGPoint(x: cx + 14, y: cy - 22),
+                CGPoint(x: cx, y: cy - 30),
+                CGPoint(x: cx - 16, y: cy - 22),
+                CGPoint(x: cx - 18, y: cy + 20)
+            ]
+            return (inP, outP)
+        }
+        if let segs = route?.routeSegments, step >= 0, step + 1 < segs.count {
+            let inC = segs[step].coordinates, outC = segs[step + 1].coordinates
+            if inC.count >= 2 && outC.count >= 2 {
+                func ll(_ p: AMapNaviPoint) -> (Double, Double) { (Double(p.latitude), Double(p.longitude)) }
+                let j = ll(inC[inC.count - 1])
+                var a = ll(inC[inC.count - 2]), acc = 0.0
+                for i in stride(from: inC.count - 1, through: 1, by: -1) {
+                    let p = ll(inC[i]), q = ll(inC[i - 1])
+                    acc += NaviBridge.distM(p.0, p.1, q.0, q.1)
+                    a = q
+                    if acc >= 30 { break }
+                }
+                let k = Double.pi / 180
+                let cosLat = cos(j.0 * k)
+                let inBearing = atan2((j.1 - a.1) * cosLat, j.0 - a.0)
+                let cs = cos(inBearing), sn = sin(inBearing)
+                let scale: CGFloat = 0.95
+
+                func project(_ pt: (Double, Double)) -> CGPoint {
+                    let east = (pt.1 - j.1) * k * cosLat * 6_371_000.0
+                    let north = (pt.0 - j.0) * k * 6_371_000.0
+                    // 旋转使进路口方向朝屏幕正上方
+                    let rx = east * cs - north * sn
+                    let ry = east * sn + north * cs
+                    let x = max(18, min(206, cx + CGFloat(rx) * scale))
+                    let y = max(40, min(136, cy - CGFloat(ry) * scale))
+                    return CGPoint(x: x, y: y)
+                }
+
+                var inPts: [CGPoint] = []
+                acc = 0
+                inPts.append(CGPoint(x: cx, y: cy))
+                for i in stride(from: inC.count - 1, through: 1, by: -1) {
+                    let p = ll(inC[i]), q = ll(inC[i - 1])
+                    acc += NaviBridge.distM(p.0, p.1, q.0, q.1)
+                    inPts.append(project(q))
+                    if acc >= 55 { break }
+                }
+                inPts.reverse()
+
+                var outPts: [CGPoint] = [CGPoint(x: cx, y: cy)]
+                acc = 0
+                for i in 0..<(outC.count - 1) {
+                    let p = ll(outC[i]), q = ll(outC[i + 1])
+                    acc += NaviBridge.distM(p.0, p.1, q.0, q.1)
+                    outPts.append(project(q))
+                    if acc >= 55 { break }
+                }
+                if inPts.count >= 2 && outPts.count >= 2 {
+                    return (inPts, outPts)
+                }
+            }
+        }
+        // 兜底标准角度示意
+        let deg: Double
+        if let a = angle { deg = Double(a) }
+        else {
+            switch dir {
+            case "L": deg = -90
+            case "R": deg = 90
+            case "SL": deg = -45
+            case "SR": deg = 45
+            default: deg = 0
+            }
+        }
+        let rad = deg * Double.pi / 180
+        let outLen: CGFloat = 46
+        let outEnd = CGPoint(
+            x: max(22, min(202, cx + CGFloat(sin(rad)) * outLen)),
+            y: max(42, min(132, cy - CGFloat(cos(rad)) * outLen))
+        )
+        return ([CGPoint(x: cx, y: 136), CGPoint(x: cx, y: cy)], [CGPoint(x: cx, y: cy), outEnd])
     }
 }

@@ -79,6 +79,9 @@ struct NaviScreen: View {
     @State private var confirmClose = false
     @State private var holding = false                  // 正在长按“退出导航”
     @State private var holdHint = false
+    @State private var pocketMode = false               // 骑行息屏省电模式（纯黑防误触遮罩，保持前台让高德 GPU 持续出放大图）
+    @State private var savedBrightness: CGFloat? = nil
+    @State private var pressingUnlock = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -105,14 +108,21 @@ struct NaviScreen: View {
                     }.padding(.vertical, 10)
                 }
                 if navi.showArrived { arrivedCard }
+                if pocketMode { pocketOverlay }
             }
         }
+        .statusBarHidden(pocketMode)
         .onAppear { drive.onClose = { confirmClose = true } }
+        .onDisappear { setPocketMode(false) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            setPocketMode(false)
+        }
         .alert("退出导航？", isPresented: $confirmClose) {
             Button("退出导航", role: .destructive) { exitNavi() }
             Button("继续导航", role: .cancel) {}
         }
         .onChange(of: navi.navigating) { now in
+            if !now { setPocketMode(false) }
             if !now && !navi.showArrived { dismiss() }          // 退出导航：马上关；到达：等“已到达”显示完
         }
         .onChange(of: navi.showArrived) { now in
@@ -237,8 +247,8 @@ struct NaviScreen: View {
         dismiss()
     }
     @ViewBuilder private func mapControls(horizontal: Bool) -> some View {
-        if horizontal { HStack(spacing: 10) { overviewButton; muteButton } }
-        else { VStack(spacing: 16) { overviewButton; muteButton } }
+        if horizontal { HStack(spacing: 10) { overviewButton; muteButton; pocketButton } }
+        else { VStack(spacing: 16) { overviewButton; muteButton; pocketButton } }
     }
     private var overviewButton: some View {
         NavigationMapButton(icon: drive.isOverview ? "location.north.fill" : "viewfinder", title: drive.isOverview ? "跟随" : "全览", selected: drive.isOverview) { drive.toggleOverview() }
@@ -247,6 +257,66 @@ struct NaviScreen: View {
         NavigationMapButton(icon: settings.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", title: settings.voiceMuted ? "播报" : "静音", selected: settings.voiceMuted) {
             settings.voiceMuted.toggle(); if settings.voiceMuted { Speech.shared.stopNow() }
         }.accessibilityValue(settings.voiceMuted ? "已静音" : "播报已开启")
+    }
+    private var pocketButton: some View {
+        NavigationMapButton(icon: "moon.fill", title: "息屏", selected: pocketMode) {
+            setPocketMode(true)
+        }
+    }
+
+    private func setPocketMode(_ on: Bool) {
+        guard pocketMode != on else { return }
+        pocketMode = on
+        if on {
+            savedBrightness = UIScreen.main.brightness
+            UIScreen.main.brightness = 0.0
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else {
+            pressingUnlock = false
+            if let b = savedBrightness {
+                UIScreen.main.brightness = b
+                savedBrightness = nil
+            }
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    /// 骑行息屏省电遮罩：纯黑省电 + 防误触，保持 App 在前台让高德正常渲染原版路口放大图
+    private var pocketOverlay: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image(systemName: "moon.stars.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.28))
+                Text("骑行息屏省电中")
+                    .font(.headline)
+                    .foregroundColor(Color.white.opacity(0.35))
+                Text("路口放大图与小地图持续同步到圆屏")
+                    .font(.caption)
+                    .foregroundColor(Color.white.opacity(0.22))
+                Text("长按此处 1.2 秒退出息屏")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(Color.white.opacity(0.45))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(
+                        GeometryReader { geo in
+                            Color.white.opacity(0.18)
+                                .frame(width: pressingUnlock ? geo.size.width : 0)
+                        }
+                        .clipShape(Capsule())
+                    )
+                    .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
+                    .padding(.top, 12)
+                    .contentShape(Capsule())
+                    .onLongPressGesture(minimumDuration: 1.2, maximumDistance: 30, pressing: { down in
+                        withAnimation(down ? .linear(duration: 1.2) : nil) { pressingUnlock = down }
+                    }, perform: { setPocketMode(false) })
+            }
+            .padding(24)
+        }
+        .contentShape(Rectangle())
     }
 
     /// 到达目的地：显示 4 秒后自动关掉（点一下马上关）

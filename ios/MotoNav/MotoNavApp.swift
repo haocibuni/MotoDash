@@ -65,11 +65,12 @@ struct MotoNavApp: App {
             ContentView()
                 .background(AmapCaptureSurface().frame(width: 1, height: 1))
                 .preferredColorScheme(AppearanceMode(rawValue:appearance)?.scheme)
-                .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)){_ in
+                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)){_ in
                     MapFeeder.shared.setRenderingAvailable(false)
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)){_ in
                     MapFeeder.shared.setRenderingAvailable(true)
+                    NaviBridge.shared.onAppForeground()
                     BleLink.shared.syncPhoneClock(force:true)
                     BleLink.shared.refreshBattery()
                     MusicBridge.shared.pollMetadata(force:true)
